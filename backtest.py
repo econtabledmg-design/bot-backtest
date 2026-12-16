@@ -64,7 +64,8 @@ def build(dfs, hrs):
         P[k] = np.column_stack([np.nan_to_num(np.asarray(ind[s][k], dtype=float)) for s in names]).astype(int)
     return P
 
-def sim(P, sig, rule, maxpos=3, risk=.01, cap=.25):
+def sim(P, sig, rule, maxpos=3, risk=.01, cap=.25, feem=1.0, only=0):
+    FEE = globals()['FEE'] * feem; SLIP = globals()['SLIP'] * feem
     n = len(P['idx']); O, H, L, C, A = P['o'], P['h'], P['l'], P['c'], P['atr']; SG = P[sig]
     bal = 1000.0; pos = []; cool = {}; trades = []; costs = 0.0; eq = np.zeros(n)
     stp, tpm, be = 1.5, {'A': 2.5, 'B': 1.5, 'C': 2.5, 'R': None}[rule], rule == 'C'
@@ -78,7 +79,7 @@ def sim(P, sig, rule, maxpos=3, risk=.01, cap=.25):
         if rule == 'R':
             for q in list(pos):
                 if prev[q['s']] == -q['side']: close(q, O[i, q['s']] * (1 - q['side'] * SLIP), i, 'señal')
-        cand = np.nonzero(prev)[0]
+        cand = np.nonzero(prev if not only else (prev == only) * prev)[0]
         if len(cand):
             mk = sum(q['side'] * (O[i, q['s']] - q['e']) * q['q'] for q in pos if not np.isnan(O[i, q['s']]))
             eqn = bal + mk
@@ -108,7 +109,7 @@ def sim(P, sig, rule, maxpos=3, risk=.01, cap=.25):
     blk = int(90 * 24 / P['hrs']); qs = [f"{(eq[min(j + blk, n) - 1] / eq[j] - 1) * 100:+.0f}%" for j in range(0, n - blk // 2, blk)]
     return {'n': len(tr), 'ret': (eq[-1] / 1000 - 1) * 100, 'dd': dd, 'ac': (len(w) / len(tr) * 100) if len(tr) else 0,
             'gm': float(w.mean()) if len(w) else 0, 'pm': float(l.mean()) if len(l) else 0, 'ex': float(tr.mean()) if len(tr) else 0,
-            'costs': costs, 'q': ' '.join(qs), 'sem': len(tr) / (n * P['hrs'] / 24 / 7)}
+            'costs': costs, 'tr': tr, 'q': ' '.join(qs), 'sem': len(tr) / (n * P['hrs'] / 24 / 7)}
 
 def report(P, iv):
     names = P['names']; idx = P['idx']
@@ -149,6 +150,38 @@ def report_pos(P):
                 print(out[-1], flush=True)
     return '\n'.join(out)
 
+
+def cut(P, a, b):
+    Q = dict(P)
+    for k in ('idx', 'o', 'h', 'l', 'c', 'atr', 'sc', 'S1', 'S2', 'S3'): Q[k] = P[k][a:b]
+    return Q
+
+def report_stress(P):
+    names = P['names']; n = len(P['idx'])
+    d0 = pd.to_datetime(P['idx'][0], unit='ms').date(); d1 = pd.to_datetime(P['idx'][-1], unit='ms').date()
+    out = [f'# Prueba de estrés: {d0} a {d1} (velas de 1 día, {len(names)} monedas)', '',
+           'Configuración del bot diario: señal actual del bot, 6 posiciones máximo, riesgo total 3% (0,5% c/u), sin apalancamiento. Se castiga el resultado de distintas formas para ver si la ventaja aguanta.', '',
+           '| Señal / salida | Prueba | Oper. | Resultado | Caída máx. | Acierto | Por oper. |', '|---|---|---|---|---|---|---|']
+    kw = dict(maxpos=6, risk=.005, cap=1 / 6)
+    for rl, rn in (('A', 'Actual + Stop/objetivo (A)'), ('C', 'Actual + Equilibrio (C)')):
+        def row(label, r, ret=None):
+            out.append(f"| {rn} | {label} | {r['n']} | {(r['ret'] if ret is None else ret):+.1f}% | {r['dd']:.1f}% | {r['ac']:.0f}% | {r['ex']:+.2f} $ |")
+            print(out[-1], flush=True)
+        base = sim(P, 'S1', rl, **kw); row('Base (costos normales)', base)
+        for m in (2, 3, 5): row(f'Costos x{m}', sim(P, 'S1', rl, feem=m, **kw))
+        tr = np.sort(base['tr'])[::-1]
+        if len(tr) > 10:
+            row('Sin las 5 mejores operaciones (aprox.)', base, ret=(tr[5:].sum() / 1000) * 100)
+            row('Sin las 10 mejores operaciones (aprox.)', base, ret=(tr[10:].sum() / 1000) * 100)
+        row('Solo largos', sim(P, 'S1', rl, only=1, **kw))
+        row('Solo cortos', sim(P, 'S1', rl, only=-1, **kw))
+        h = n // 2
+        row('Primera mitad del período', sim(cut(P, 0, h), 'S1', rl, **kw))
+        row('Segunda mitad del período', sim(cut(P, h, n), 'S1', rl, **kw))
+        row('Sin los dos primeros años del período', sim(cut(P, min(n - 100, 730), n), 'S1', rl, **kw))
+    out += ['', 'Lectura: si con costos x3 sigue ganando, si sin las mejores operaciones sigue positivo y si ambas mitades dan parecido, la ventaja es más creíble. Si todo depende de una mitad, de pocas operaciones o de un solo lado (largos/cortos), es frágil.']
+    return '\n'.join(out)
+
 def main():
     parts = []
     for iv in IVS:
@@ -158,7 +191,7 @@ def main():
             if d is not None and len(d) > 250: dfs[sym] = d; print(iv, sym, len(d), 'velas', flush=True)
         if 'BTC' not in dfs: print('Sin datos de BTC para', iv); continue
         P = build(dfs, IVH[iv]); parts.append(report(P, iv)); print(parts[-1])
-        if iv == '1d': parts.append(report_pos(P))
+        if iv == '1d': parts.append(report_pos(P)); parts.append(report_stress(P))
     if not parts: raise SystemExit('Sin datos de Binance')
     open('resultados.md', 'w', encoding='utf8').write('\n\n'.join(parts) + '\n')
 
