@@ -4,7 +4,7 @@ import numpy as np, pandas as pd
 SYMS = ['BTC', 'ETH', 'SOL', 'XRP', 'SUI', 'BNB', 'DOGE', 'ADA', 'LINK', 'AVAX', 'LTC', 'DOT', 'TRX', 'NEAR', 'ATOM', 'UNI']
 IVS = os.environ.get('INTERVALS', '4h,1d').split(',')
 IVH = {'1h': 1, '4h': 4, '1d': 24}
-DAYS_BY = {'1h': 730, '4h': 1460, '1d': 1825}
+DAYS_BY = {'1h': 730, '4h': 2190, '1d': 2190}
 FEE = .0005; SLIP = .0002; MAXC = 72; COOLC = 3
 HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com']
 
@@ -20,7 +20,7 @@ def api(path):
 
 def load(sym, iv):
     step = IVH[iv] * 3600000
-    end = int(time.time() * 1000); t = end - int(os.environ.get('DAYS', DAYS_BY[iv])) * 86400000; rows = []
+    end = int(time.time() * 1000); t = end - int(os.environ.get('BT_DAYS') or DAYS_BY[iv]) * 86400000; rows = []
     while t < end:
         k = api(f'/api/v3/klines?symbol={sym}USDT&interval={iv}&startTime={t}&limit=1000')
         if not k: break
