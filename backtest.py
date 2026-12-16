@@ -2,7 +2,7 @@ import json, os, time, urllib.request
 import numpy as np, pandas as pd
 
 SYMS = ['BTC', 'ETH', 'SOL', 'XRP', 'SUI', 'BNB', 'DOGE', 'ADA', 'LINK', 'AVAX', 'LTC', 'DOT', 'TRX', 'NEAR', 'ATOM', 'UNI']
-IVS = os.environ.get('INTERVALS', '4h,1d').split(',')
+IVS = os.environ.get('INTERVALS', '1d').split(',')
 IVH = {'1h': 1, '4h': 4, '1d': 24}
 DAYS_BY = {'1h': 730, '4h': 2190, '1d': 2190}
 FEE = .0005; SLIP = .0002; MAXC = 72; COOLC = 3
@@ -64,7 +64,7 @@ def build(dfs, hrs):
         P[k] = np.column_stack([np.nan_to_num(np.asarray(ind[s][k], dtype=float)) for s in names]).astype(int)
     return P
 
-def sim(P, sig, rule):
+def sim(P, sig, rule, maxpos=3, risk=.01, cap=.25):
     n = len(P['idx']); O, H, L, C, A = P['o'], P['h'], P['l'], P['c'], P['atr']; SG = P[sig]
     bal = 1000.0; pos = []; cool = {}; trades = []; costs = 0.0; eq = np.zeros(n)
     stp, tpm, be = 1.5, {'A': 2.5, 'B': 1.5, 'C': 2.5, 'R': None}[rule], rule == 'C'
@@ -83,11 +83,11 @@ def sim(P, sig, rule):
             mk = sum(q['side'] * (O[i, q['s']] - q['e']) * q['q'] for q in pos if not np.isnan(O[i, q['s']]))
             eqn = bal + mk
             for s in sorted(cand, key=lambda x: -P['sc'][i - 1, x]):
-                if len(pos) >= 3 or any(q['s'] == s for q in pos) or i - cool.get(s, -99) < COOLC: continue
+                if len(pos) >= maxpos or any(q['s'] == s for q in pos) or i - cool.get(s, -99) < COOLC: continue
                 a = A[i - 1, s]; o = O[i, s]
                 if np.isnan(a) or np.isnan(o) or a <= 0: continue
-                side = int(prev[s]); e = o * (1 + side * SLIP); sd = stp * a; q = eqn * .01 / sd
-                if q * e > eqn * .25: q = eqn * .25 / e
+                side = int(prev[s]); e = o * (1 + side * SLIP); sd = stp * a; q = eqn * risk / sd
+                if q * e > eqn * cap: q = eqn * cap / e
                 pos.append({'s': s, 'side': side, 'e': e, 'q': q, 'stop': e - side * sd, 'tp': None if tpm is None else e + side * tpm * a,
                             'bel': e + side * a, 'be_on': False, 't': i})
         for q in list(pos):
@@ -133,6 +133,22 @@ def report(P, iv):
     out += ['', 'Lectura: "Por oper." positivo y estable en la mayoría de los trimestres es lo que indica una ventaja real. Un buen resultado en un solo trimestre puede ser suerte.']
     return '\n'.join(out)
 
+def report_pos(P):
+    names = P['names']; idx = P['idx']
+    d0 = pd.to_datetime(idx[0], unit='ms').date(); d1 = pd.to_datetime(idx[-1], unit='ms').date()
+    out = [f'# Más posiciones a la vez: {d0} a {d1} (velas de 1 día, {len(names)} monedas)', '',
+           'Dos formas de repartir el riesgo: **1% c/u** (cada posición arriesga 1%, el riesgo total crece con la cantidad) y **3% total** (el riesgo total se mantiene en 3% y se reparte entre las posiciones). El tamaño de cada posición se limita para que la exposición total nunca supere 100% del capital (sin apalancamiento).', '',
+           '| Señal | Salida | Máx. posiciones | Riesgo | Oper. | Oper./sem. | Resultado | Caída máx. | Acierto | Por oper. | Costos |', '|---|---|---|---|---|---|---|---|---|---|---|']
+    combos = (('S1', 'A', 'Actual del bot', 'Stop 1,5 / objetivo 2,5'), ('S1', 'C', 'Actual del bot', 'Equilibrio tras +1 ATR'), ('S3', 'R', 'Cruce 10/20 solo', 'Salir con cruce contrario'))
+    for sig, rl, sn, rn in combos:
+        for N in (3, 6, 10, 16):
+            for mode in ('1% c/u', '3% total'):
+                rk = .01 if mode == '1% c/u' else .03 / N
+                r = sim(P, sig, rl, maxpos=N, risk=rk, cap=min(.25, 1.0 / N))
+                out.append(f"| {sn} | {rn} | {N} | {mode} | {r['n']} | {r['sem']:.1f} | {r['ret']:+.1f}% | {r['dd']:.1f}% | {r['ac']:.0f}% | {r['ex']:+.2f} $ | -{r['costs']:.0f} $ |")
+                print(out[-1], flush=True)
+    return '\n'.join(out)
+
 def main():
     parts = []
     for iv in IVS:
@@ -141,7 +157,8 @@ def main():
             d = load(sym, iv)
             if d is not None and len(d) > 250: dfs[sym] = d; print(iv, sym, len(d), 'velas', flush=True)
         if 'BTC' not in dfs: print('Sin datos de BTC para', iv); continue
-        parts.append(report(build(dfs, IVH[iv]), iv)); print(parts[-1])
+        P = build(dfs, IVH[iv]); parts.append(report(P, iv)); print(parts[-1])
+        if iv == '1d': parts.append(report_pos(P))
     if not parts: raise SystemExit('Sin datos de Binance')
     open('resultados.md', 'w', encoding='utf8').write('\n\n'.join(parts) + '\n')
 
