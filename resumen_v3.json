@@ -1,0 +1,29 @@
+{
+ "1d_A_acc": [],
+ "1d_C_acc": [],
+ "1h_A": [
+  "+ Contexto: tendencia de BTC",
+  "+ Se\u00f1ales: lado de la EMA 200",
+  "Todos juntos"
+ ],
+ "1h_C": [
+  "+ Contexto: tendencia de BTC",
+  "+ Selector: fuerza relativa vs BTC",
+  "+ Riesgo: mitad tras -10% y m\u00e1x. 2 del mismo lado",
+  "Todos juntos"
+ ],
+ "15m_A": [
+  "+ Contexto: tendencia de BTC",
+  "+ Se\u00f1ales: ADX > 20",
+  "+ Se\u00f1ales: lado de la EMA 200",
+  "+ Selector: fuerza relativa vs BTC",
+  "+ Riesgo: mitad tras -10% y m\u00e1x. 2 del mismo lado"
+ ],
+ "15m_C": [
+  "+ Contexto: tendencia de BTC",
+  "+ Se\u00f1ales: ADX > 20",
+  "+ Se\u00f1ales: lado de la EMA 200",
+  "+ Selector: fuerza relativa vs BTC",
+  "+ Riesgo: mitad tras -10% y m\u00e1x. 2 del mismo lado"
+ ]
+}
